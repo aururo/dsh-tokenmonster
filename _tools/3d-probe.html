@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>TokenMonster · 3D probe</title>
+<style>
+  body { margin: 0; background: #f7f7f8; color: #1a1a1e; font: 13px/1.5 system-ui, sans-serif; }
+  body.dark { background: #14151a; color: #e8e8ee; }
+  .row { display: flex; gap: 18px; padding: 16px; flex-wrap: wrap; }
+  .cell { text-align: center; }
+  .cell h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+  .stage { width: 150px; height: 150px; position: relative; overflow: hidden; }
+  .stage canvas { position: absolute; left: 0; top: 0; width: 150px; height: 150px; }
+  #host3d canvas { z-index: 0; }
+  #canvas2d { z-index: 1; }
+  .panel { padding: 16px; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td, th { padding: 2px 10px 2px 0; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <h3>3D probe — the shipped renderer, measured</h3>
+  <table id="out"></table>
+</div>
+<div class="row" id="row"></div>
+
+<script>
+// a React stub: the plugin only needs the four hooks to be *defined*, and
+// the probe drives the renderer's functions directly instead of mounting
+// the component.
+window.__REACT_STUB__ = {
+  createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+  useEffect: () => {},
+  useRef: value => ({ current: value }),
+  useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+}
+window.__PLUGIN__ = null
+window.__ModuleLoader__ = {
+  load: spec => { window.__PLUGIN__ = spec.factory(name => (name === 'react' ? window.__REACT_STUB__ : null)) },
+}
+</script>
+<!-- the shipped artifact: the three bundle + the plugin source -->
+<script src="/tokenmonster/dist/client.js"></script>
+<script>
+const api = window.__PLUGIN__.__internals
+const SIZE = 150
+const DPR = Math.min(2, window.devicePixelRatio || 1)
+const TIME = 6.3
+const YAW = 0.6
+const ROLL = Math.sin(TIME * api.GL_ROLL_RATE) * api.GL_ROLL
+
+const buffers = new Map()
+function bufferOf(form) {
+  const key = `${form.id}:${form.body || 'jelly'}`
+  let buffer = buffers.get(key)
+  if (!buffer) {
+    buffer = new Float32Array(api.bufferLength(form))
+    buffers.set(key, buffer)
+  }
+  return buffer
+}
+function formOf(species, rank) {
+  const base = api.FORMS[rank]
+  const energy = rank / (api.FORMS.length - 1)
+  const points = species.body === 'jelly' ? base.points : api.pointsOf(species.body, energy)
+  return { ...base, body: species.body, energy, points }
+}
+function inkOf(dark) { return dark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.92)' }
+
+function luminance(rgb) {
+  const lin = rgb.map(v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+
+// The ink a pixel carries, in the units the eye reads.
+//
+// The 2D path paints an opaque ink colour with a per-sample alpha: the ink
+// is that alpha. The 3D path is a glow on a dark surface and coloured ink
+// on a light one, so its ink is the alpha times the colour's distance from
+// the surface it sits on: the brightness on a dark transcript, the
+// darkness on a light one. The alpha alone would call the glow "faint"
+// just because a glow carries its colour in the RGB and not in the alpha.
+function inkOfPixels(data, dark) {
+  let sum = 0
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3] / 255
+    if (!a) continue
+    const lum = luminance([data[i] / 255, data[i + 1] / 255, data[i + 2] / 255])
+    // a dark surface: the glow's brightness. A light surface: the ink's
+    // darkness (the colour is stored premultiplied, so it is already
+    // weighted by the alpha).
+    sum += dark ? lum : (a - lum)
+  }
+  return sum * 255
+}
+
+function alphaOf2d(ctx, canvas) {
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+  let sum = 0
+  for (let i = 3; i < data.length; i += 4) sum += data[i]
+  return sum
+}
+function pixelsOfGl(stage) {
+  const gl = stage.renderer.getContext()
+  const canvas = stage.renderer.domElement
+  const pixels = new Uint8Array(canvas.width * canvas.height * 4)
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+  return pixels
+}
+function alphaOfGl(stage) {
+  const pixels = pixelsOfGl(stage)
+  let sum = 0
+  for (let i = 3; i < pixels.length; i += 4) sum += pixels[i]
+  return sum
+}
+
+const row = document.getElementById('row')
+const out = document.getElementById('out')
+const results = []
+
+// The forms carry no display name any more: the runtime never read one,
+// and the panel shows the rank number rather than a name. The page still
+// wants a caption, so the page owns the table.
+const FORM_NAMES = {
+  larva: '初生幼体',
+  nebula: '星云巨兽',
+  abyss: '虚空主宰',
+}
+
+function measure(species, rank, dark) {
+  const form = formOf(species, rank)
+  const ink = inkOf(dark)
+
+  // the 2D path
+  const c2d = document.createElement('canvas')
+  c2d.width = Math.round(SIZE * DPR)
+  c2d.height = Math.round(SIZE * DPR)
+  const ctx = c2d.getContext('2d')
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+  api.paintInk(ctx, [{ form, weight: 1, pulse: 0 }], TIME, SIZE, bufferOf, 0, ink, YAW, 0.95)
+  const ink2d = alphaOf2d(ctx, c2d)
+
+  // the 3D path
+  const host = document.createElement('div')
+  host.className = 'stage'
+  document.body.appendChild(host)
+  const stage = api.createWebGLStage(host, DPR)
+  if (!stage) return null
+  const anchor = api.headAnchorOf(form, SIZE, SIZE)
+  api.drawWebGL(stage, [{ form, weight: 1, pulse: 0 }], TIME, YAW, ROLL, 0.95, ink, anchor)
+  const pixels = pixelsOfGl(stage)
+  const ink3d = inkOfPixels(pixels, dark)
+  const ink2dSeen = inkOfPixels(ctx.getImageData(0, 0, c2d.width, c2d.height).data, dark)
+
+  // the frame time of the 3D path alone
+  const t0 = performance.now()
+  const FRAMES = 40
+  for (let i = 0; i < FRAMES; i += 1) {
+    api.drawWebGL(stage, [{ form, weight: 1, pulse: 0 }], TIME + i * 0.016, YAW, ROLL, 0.95, ink, anchor)
+  }
+  const frameMs = (performance.now() - t0) / FRAMES
+
+  api.disposeWebGLStage(stage)
+  host.remove()
+  return { ink2d: ink2dSeen, ink3d, alpha2d: ink2d, frameMs, ratio: ink2dSeen > 0 ? ink3d / ink2dSeen : 0 }
+}
+
+for (const dark of [false, true]) {
+  document.body.classList.toggle('dark', dark)
+  for (const species of api.SPECIES) {
+    for (const rank of [0, Math.floor((api.FORMS.length - 1) / 2), api.FORMS.length - 1]) {
+      const result = measure(species, rank, dark)
+      if (!result) continue
+      results.push({ species: species.id, rank, dark, ...result })
+    }
+  }
+}
+
+out.innerHTML = [
+  '<tr><th>物种</th><th>档</th><th>主题</th><th>2D 墨</th><th>3D 墨</th><th>3D/2D</th><th>帧 ms</th></tr>',
+  ...results.map(r => `<tr><td>${r.species}</td><td>${r.rank + 1}</td><td>${r.dark ? '深' : '浅'}</td><td>${Math.round(r.ink2d / 1000)}k</td><td>${Math.round(r.ink3d / 1000)}k</td><td>${r.ratio.toFixed(2)}×</td><td>${r.frameMs.toFixed(2)}</td></tr>`),
+].join('')
+
+// the visible samples: both themes, the four species, the top rank —
+// the 2D path and the 3D path side by side, each on its own canvas
+function sample(species, rank, dark) {
+  const form = formOf(species, rank)
+  const ink = inkOf(dark)
+  const anchor = api.headAnchorOf(form, SIZE, SIZE)
+
+  const cell2d = document.createElement('div')
+  cell2d.className = 'cell'
+  const stage2d = document.createElement('div')
+  stage2d.className = 'stage'
+  // each sample sits on the surface it is meant for
+  stage2d.style.background = dark ? '#14151a' : '#f7f7f8'
+  const c2d = document.createElement('canvas')
+  c2d.width = Math.round(SIZE * DPR)
+  c2d.height = Math.round(SIZE * DPR)
+  c2d.style.width = SIZE + 'px'
+  c2d.style.height = SIZE + 'px'
+  stage2d.appendChild(c2d)
+  cell2d.appendChild(stage2d)
+  const ctx = c2d.getContext('2d')
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+  api.paintInk(ctx, [{ form, weight: 1, pulse: 0 }], TIME, SIZE, bufferOf, 0, ink, YAW, 0.95)
+
+  const cell3d = document.createElement('div')
+  cell3d.className = 'cell'
+  const stage3d = document.createElement('div')
+  stage3d.className = 'stage'
+  stage3d.style.background = dark ? '#14151a' : '#f7f7f8'
+  const host = document.createElement('div')
+  host.id = 'host3d'
+  stage3d.appendChild(host)
+  cell3d.appendChild(stage3d)
+
+  const title = document.createElement('h3')
+  title.textContent = `${species.label.zh} · ${FORM_NAMES[api.FORMS[rank].id] || api.FORMS[rank].id} · ${dark ? '深' : '浅'}`
+  cell2d.appendChild(title)
+  cell3d.appendChild(title)
+  row.appendChild(cell2d)
+  row.appendChild(cell3d)
+
+  const glStage = api.createWebGLStage(host, DPR)
+  api.drawWebGL(glStage, [{ form, weight: 1, pulse: 0 }], TIME, YAW, ROLL, 0.95, ink, anchor)
+  return glStage
+}
+window.__sampleStages = []
+for (const dark of [false, true]) {
+  document.body.classList.toggle('dark', dark)
+  for (const species of api.SPECIES) {
+    window.__sampleStages.push(sample(species, api.FORMS.length - 1, dark))
+  }
+}
+document.body.classList.toggle('dark', false)
+
+window.__probe = { results, api }
+
+// The sprite's footprint: one point, one strength, and the pixels it
+// covers. This is what decides how much ink a sample carries, so it is
+// measured rather than assumed.
+function footprint(dark) {
+  const host = document.createElement('div')
+  host.className = 'stage'
+  document.body.appendChild(host)
+  const stage = api.createWebGLStage(host, DPR)
+  if (!stage) return null
+  const slot = stage.layers[0]
+  slot.positions[0] = 0
+  slot.positions[1] = 0
+  slot.positions[2] = 0
+  slot.colors[0] = 1
+  slot.colors[1] = 1
+  slot.colors[2] = 1
+  slot.colors[3] = 1
+  slot.geometry.attributes.position.needsUpdate = true
+  slot.geometry.attributes.color.needsUpdate = true
+  slot.geometry.setDrawRange(0, 1)
+  slot.material.opacity = 1
+  slot.material.blending = dark ? window.__TOKENMONSTER_THREE__.AdditiveBlending : window.__TOKENMONSTER_THREE__.NormalBlending
+  stage.renderer.render(stage.scene, stage.camera)
+  const gl = stage.renderer.getContext()
+  const canvas = stage.renderer.domElement
+  const pixels = new Uint8Array(canvas.width * canvas.height * 4)
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+  let covered = 0
+  let sum = 0
+  let max = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3]
+    if (a > 0) covered += 1
+    sum += a
+    if (a > max) max = a
+  }
+  const out = {
+    covered,
+    sum,
+    max,
+    size: slot.material.size,
+    pixelRatio: stage.renderer.getPixelRatio(),
+    canvas: canvas.width + '×' + canvas.height,
+  }
+  api.disposeWebGLStage(stage)
+  host.remove()
+  return out
+}
+window.__probe.footprint = { light: footprint(false), dark: footprint(true) }
+
+// how much ink one sample lays down, in both themes
+window.__probe.inkPerSample = results.slice(0, 4).map(r => ({
+  species: r.species, rank: r.rank, dark: r.dark, ratio: r.ratio,
+}))
+
+// the light theme has to read as ink on a light transcript: measure the
+// contrast of the darkest palette colour against white
+function luminance(rgb) {
+  const lin = rgb.map(v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+function contrastVsWhite(rgb) {
+  const l = luminance(rgb)
+  return 1.05 / (l + 0.05)
+}
+const contrasts = []
+for (const form of api.FORMS) {
+  for (const species of api.SPECIES) {
+    const probe = { ...form, body: species.body }
+    for (let i = 0; i <= 20; i += 1) {
+      const css = api.paletteColor(probe, i / 20)
+      const parts = String(css).startsWith('#')
+        ? [1, 3, 5].map(k => parseInt(css.slice(1).slice(k - 1, k + 1), 16) / 255)
+        : css.replace(/^rgba?\(/, '').replace(/\)$/, '').split(',').map(Number).slice(0, 3).map(v => v / 255)
+      // the shipped factor is applied in linear space
+      const lin = parts.map(v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+      const darkened = lin.map(v => v * api.GL_LIGHT_INK)
+      const back = darkened.map(v => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055))
+      contrasts.push({ form: form.id, species: species.id, css, contrast: contrastVsWhite(back) })
+    }
+  }
+}
+contrasts.sort((a, b) => a.contrast - b.contrast)
+window.__probe.contrast = { worst: contrasts.slice(0, 6), factor: api.GL_LIGHT_INK }
+
+</script>
+</body>
+</html>

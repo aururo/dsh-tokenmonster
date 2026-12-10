@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>TokenMonster · 2.9.0 实测</title>
+<style>
+  body { margin: 0; background: #14151a; color: #e8e8ee; font: 13px/1.5 system-ui, "PingFang SC", sans-serif; }
+  h2 { margin: 18px 16px 4px; font-size: 13px; font-weight: 600; letter-spacing: .4px; opacity: .8; }
+  .row { display: flex; gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
+  .cell { text-align: center; }
+  .cell h3 { margin: 0 0 3px; font-size: 11px; font-weight: 500; opacity: .62; }
+  .stage { width: 150px; height: 150px; position: relative; overflow: hidden; border-radius: 6px; }
+  .stage canvas { position: absolute; left: 0; top: 0; width: 150px; height: 150px; }
+  #host3d canvas { z-index: 0; }
+  #canvas2d { z-index: 1; }
+  .tag { font-size: 10px; opacity: .5; }
+</style>
+</head>
+<body>
+<script>
+// a React stub: the probe drives the renderer's functions directly.
+window.__REACT_STUB__ = {
+  createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+  useEffect: () => {},
+  useRef: value => ({ current: value }),
+  useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+}
+window.__PLUGIN__ = null
+window.__ModuleLoader__ = {
+  load: spec => { window.__PLUGIN__ = spec.factory(name => (name === 'react' ? window.__REACT_STUB__ : null)) },
+}
+</script>
+<!-- the shipped artifact: the three bundle + the plugin source -->
+<script src="/tokenmonster/dist/client.js"></script>
+<script>
+const api = window.__PLUGIN__.__internals
+const SIZE = 150
+const DPR = Math.min(2, window.devicePixelRatio || 1)
+const TIME = 6.3
+const YAW = 0.6
+const ROLL = Math.sin(TIME * api.GL_ROLL_RATE) * api.GL_ROLL
+const DARK = '#14151a'
+const LIGHT = '#f7f7f8'
+
+const buffers = new Map()
+function bufferOf(form) {
+  const key = `${form.id}:${form.body || 'jelly'}`
+  let buffer = buffers.get(key)
+  if (!buffer) {
+    buffer = new Float32Array(api.bufferLength(form))
+    buffers.set(key, buffer)
+  }
+  return buffer
+}
+function formOf(species, rank) {
+  const base = api.FORMS[rank]
+  const energy = rank / (api.FORMS.length - 1)
+  const points = species.body === 'jelly' ? base.points : api.pointsOf(species.body, energy)
+  return { ...base, body: species.body, energy, points, size: 0.88 + 0.24 * energy }
+}
+function inkOf(dark) { return dark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.92)' }
+
+/** One WebGL context for the whole page: the browser caps the live ones at
+ *  about sixteen, and every cell after that would come up blank. */
+let sharedStage = null
+function stage3d() {
+  if (sharedStage) return sharedStage
+  const host = document.createElement('div')
+  host.style.position = 'absolute'
+  host.style.left = '-9999px'
+  document.body.appendChild(host)
+  sharedStage = api.createWebGLStage(host, DPR)
+  return sharedStage
+}
+
+/** A titled section with a cell row. */
+function section(title) {
+  const head = document.createElement('h2')
+  head.textContent = title
+  const row = document.createElement('div')
+  row.className = 'row'
+  document.body.appendChild(head)
+  document.body.appendChild(row)
+  return row
+}
+
+/** One 2D canvas, painted by the shipped painter. */
+function cell2d(parent, form, dark, glow, label, time) {
+  const cell = document.createElement('div')
+  cell.className = 'cell'
+  const stage = document.createElement('div')
+  stage.className = 'stage'
+  stage.style.background = dark ? DARK : LIGHT
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(SIZE * DPR)
+  canvas.height = Math.round(SIZE * DPR)
+  canvas.style.width = SIZE + 'px'
+  canvas.style.height = SIZE + 'px'
+  stage.appendChild(canvas)
+  cell.appendChild(stage)
+  const title = document.createElement('h3')
+  title.textContent = label
+  cell.appendChild(title)
+  parent.appendChild(cell)
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+  api.paintInk(ctx, [{ form, weight: 1, pulse: 0 }], time == null ? TIME : time, SIZE, bufferOf, 0, inkOf(dark), YAW, 0.95, glow)
+  return cell
+}
+
+/** One 3D cell: the shared stage is painted and copied into the cell. */
+function cell3d(parent, form, dark, glow, label, time) {
+  const cell = document.createElement('div')
+  cell.className = 'cell'
+  const stage = document.createElement('div')
+  stage.className = 'stage'
+  stage.style.background = dark ? DARK : LIGHT
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(SIZE * DPR)
+  canvas.height = Math.round(SIZE * DPR)
+  canvas.style.width = SIZE + 'px'
+  canvas.style.height = SIZE + 'px'
+  stage.appendChild(canvas)
+  cell.appendChild(stage)
+  const title = document.createElement('h3')
+  title.textContent = label
+  cell.appendChild(title)
+  parent.appendChild(cell)
+  const glStage = stage3d()
+  if (!glStage) {
+    const tag = document.createElement('div')
+    tag.className = 'tag'
+    tag.textContent = 'WebGL 不可用'
+    cell.appendChild(tag)
+    return cell
+  }
+  const anchor = api.headAnchorOf(form, SIZE, SIZE)
+  api.drawWebGL(glStage, [{ form, weight: 1, pulse: 0 }], time == null ? TIME : time, YAW, ROLL, 0.95, inkOf(dark), anchor, glow)
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(glStage.renderer.domElement, 0, 0, canvas.width, canvas.height)
+  return cell
+}
+
+// ── A · the ten species, the 2D path and the 3D path side by side ─────────
+const only = new URLSearchParams(location.search).get('only')
+const speciesRow = only === 'glow' ? null : section('A · 十个物种 · 2D 墨迹 / 3D 点云（深色主题 · 第 9 档）')
+if (speciesRow) {
+  for (const species of api.SPECIES) {
+    const form = formOf(species, 8)
+    cell2d(speciesRow, form, true, 0, `${species.label.zh} · 2D`)
+    cell3d(speciesRow, form, true, 0, `${species.label.zh} · 3D`)
+  }
+}
+
+// ── B · the feed's halo: three seconds, the 3D path ───────────────────────
+const glowRow = section('B · 喂食彩色光晕 · 无光晕 / 0.1s / 0.5s / 2.0s / 2.9s（深色主题 · 3D）')
+for (const id of ['jelly', 'moonjelly', 'kelp']) {
+  const species = api.SPECIES.find(s => s.id === id)
+  const form = formOf(species, 8)
+  const glow = { t0: 0, until: 3 }
+  cell3d(glowRow, form, true, 0, `${species.label.zh} · 无光晕`)
+  for (const t of [0.1, 0.5, 2.0, 2.9]) {
+    const level = api.glowAmount(glow, t)
+    cell3d(glowRow, form, true, level, `${species.label.zh} · ${t.toFixed(1)}s · ${(level * 100).toFixed(0)}%`)
+  }
+}
+
+// ── C · the 2D fallback path's halo ───────────────────────────────────────
+const glow2d = section('C · 2D 兜底路径的彩色光晕（浅色主题 · 第 9 档）')
+for (const id of ['jelly', 'moonjelly']) {
+  const species = api.SPECIES.find(s => s.id === id)
+  const form = formOf(species, 8)
+  const glow = { t0: 0, until: 3 }
+  cell2d(glow2d, form, false, 0, `${species.label.zh} · 无光晕`)
+  for (const t of [0.1, 0.5, 2.0, 2.9]) {
+    const level = api.glowAmount(glow, t)
+    cell2d(glow2d, form, false, level, `${species.label.zh} · ${t.toFixed(1)}s · ${(level * 100).toFixed(0)}%`)
+  }
+}
+
+window.__probeReady = true
+</script>
+</body>
+</html>

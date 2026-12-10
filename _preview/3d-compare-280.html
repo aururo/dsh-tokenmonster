@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>TokenMonster 2.8.0 · 2D 与 3D 对照</title>
+<style>
+  body { margin: 0; background: #eceef2; color: #1a1a1e; font: 13px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 15px; margin: 18px 20px 4px; }
+  p.sub { margin: 0 20px 16px; color: #5a5c66; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 20px; }
+  .row .name { width: 74px; font-weight: 600; font-size: 12px; }
+  .pair { display: flex; gap: 6px; }
+  .cell { position: relative; width: 190px; height: 190px; border-radius: 6px; overflow: hidden; }
+  .cell.light { background: #f7f7f8; }
+  .cell.dark  { background: #14151a; }
+  .cell canvas { position: absolute; left: 0; top: 0; width: 190px; height: 190px; }
+  .cell .tag { position: absolute; left: 5px; top: 4px; z-index: 9; font-size: 10px; font-weight: 700;
+              background: rgba(255,255,255,.82); color: #222; padding: 1px 5px; border-radius: 3px; }
+  .cell.dark .tag { background: rgba(0,0,0,.62); color: #eee; }
+  .gl { z-index: 0; }
+  .ink { z-index: 1; }
+  .themes { display: flex; gap: 28px; padding: 0 20px; }
+</style>
+</head>
+<body>
+<h1>TokenMonster 2.8.0 · 出货产物（dist/client.js）的 2D 与 3D 对照</h1>
+<p class="sub">每行一个物种（满档），左侧浅色主题、右侧深色主题；每对里左＝2D 墨、右＝3D 点云。画布 150 px（插件真实尺寸），此处放大到 190 px。</p>
+<div id="out"></div>
+<script>
+window.__REACT_STUB__ = {
+  createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+  useEffect: () => {},
+  useRef: value => ({ current: value }),
+  useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+}
+window.__PLUGIN__ = null
+window.__ModuleLoader__ = {
+  load: spec => { window.__PLUGIN__ = spec.factory(name => (name === 'react' ? window.__REACT_STUB__ : null)) },
+}
+</script>
+<script src="../tokenmonster/dist/client.js"></script>
+<script>
+const api = window.__PLUGIN__.__internals
+const SIZE = 150
+const DPR = Math.min(2, window.devicePixelRatio || 1)
+const TIME = 6.3
+const YAW = 0.6
+const ROLL = Math.sin(TIME * api.GL_ROLL_RATE) * api.GL_ROLL
+const out = document.getElementById('out')
+const buffers = new Map()
+function bufferOf(form) {
+  const key = `${form.id}:${form.body || 'jelly'}`
+  if (!buffers.has(key)) buffers.set(key, new Float32Array(api.bufferLength(form)))
+  return buffers.get(key)
+}
+function formOf(species, rank) {
+  const base = api.FORMS[rank]
+  const energy = rank / (api.FORMS.length - 1)
+  const points = species.body === 'jelly' ? base.points : api.pointsOf(species.body, energy)
+  return { ...base, body: species.body, energy, points }
+}
+function inkOf(dark) { return dark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.92)' }
+
+function cell(label, themeClass, tag) {
+  const box = document.createElement('div')
+  box.className = `cell ${themeClass}`
+  const t = document.createElement('span')
+  t.className = 'tag'
+  t.textContent = tag
+  box.appendChild(t)
+  return box
+}
+
+for (const species of api.SPECIES) {
+  const form = formOf(species, 8)
+  const anchor = api.headAnchorOf(form, SIZE, SIZE)
+  const row = document.createElement('div')
+  row.className = 'row'
+  const name = document.createElement('div')
+  name.className = 'name'
+  name.textContent = species.label.zh
+  row.appendChild(name)
+
+  const themes = document.createElement('div')
+  themes.className = 'themes'
+  for (const dark of [false, true]) {
+    const pair = document.createElement('div')
+    pair.className = 'pair'
+
+    // 2D
+    const c2d = cell('', dark ? 'dark' : 'light', '2D')
+    const canvas2d = document.createElement('canvas')
+    canvas2d.className = 'ink'
+    canvas2d.width = Math.round(SIZE * DPR)
+    canvas2d.height = Math.round(SIZE * DPR)
+    canvas2d.style.width = SIZE + 'px'
+    canvas2d.style.height = SIZE + 'px'
+    c2d.appendChild(canvas2d)
+    const ctx = canvas2d.getContext('2d')
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+    api.paintInk(ctx, [{ form, weight: 1, pulse: 0 }], TIME, SIZE, bufferOf, 0, inkOf(dark), YAW, 0.95)
+    pair.appendChild(c2d)
+
+    // 3D
+    const c3d = cell('', dark ? 'dark' : 'light', '3D')
+    const host = document.createElement('div')
+    host.style.cssText = 'position:absolute;left:0;top:0;width:190px;height:190px;z-index:0'
+    c3d.appendChild(host)
+    const stage = api.createWebGLStage(host, DPR)
+    if (stage) {
+      api.drawWebGL(stage, [{ form, weight: 1, pulse: 0 }], TIME, YAW, ROLL, 0.95, inkOf(dark), anchor)
+      const c = stage.canvas
+      c.style.width = SIZE + 'px'
+      c.style.height = SIZE + 'px'
+    }
+    pair.appendChild(c3d)
+    themes.appendChild(pair)
+  }
+  row.appendChild(themes)
+  out.appendChild(row)
+}
+window.__ready = true
+</script>
+</body>
+</html>

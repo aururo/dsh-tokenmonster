@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+_tools/out/
+# a falsify run's markers (see _tools/falsify_guard.mjs) — they must never be
+# committed: their presence means the source may be mutated
+.falsify.lock
+.falsify.orig.js
+
+# 本机工作物：不随公开仓库上传
+/_dsh_*/
+/.workbuddy/
+/tokenmonster-*.md
+/tokenmonster-*.tgz

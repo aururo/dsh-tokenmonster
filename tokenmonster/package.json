@@ -1,0 +1,43 @@
+{
+  "name": "tokenmonster",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A cyber creature swimming through the conversation message area: ten species with travelling-wave bodies and rank organs, full-area roaming with exploration commits, pointer/cursor interactions (a left click on the body pets it and feeds it), three ranks, command-surface controls.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "dist/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aururo/dsh-tokenmonster.git"
+  }
+}

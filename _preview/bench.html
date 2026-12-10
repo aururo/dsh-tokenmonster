@@ -1,0 +1,21 @@
+<!doctype html><html><body><canvas id="c" width="300" height="300"></canvas>
+<script>
+const c = document.getElementById('c')
+const ctx = c.getContext('2d')
+const N = 19600
+const pts = new Float32Array(N * 2)
+for (let i = 0; i < N; i++) { pts[i*2] = Math.random()*300; pts[i*2+1] = Math.random()*300 }
+const times = []
+for (let f = 0; f < 90; f++) {
+  const t0 = performance.now()
+  ctx.setTransform(1,0,0,1,0,0)
+  ctx.clearRect(0,0,300,300)
+  ctx.setTransform(2,0,0,2,0,0)
+  ctx.fillStyle = '#000'
+  ctx.globalAlpha = 0.92
+  for (let i = 0; i < N; i++) ctx.fillRect(pts[i*2], pts[i*2+1], 0.5, 0.5)
+  times.push(performance.now() - t0)
+}
+times.sort((a,b)=>a-b)
+document.title = 'median=' + times[45].toFixed(2) + 'ms p90=' + times[81].toFixed(2) + 'ms'
+</script></body></html>

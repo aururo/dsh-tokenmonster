@@ -1,0 +1,25 @@
+<!doctype html><html><body><canvas id="c" width="300" height="300"></canvas>
+<script>
+const c = document.getElementById('c')
+const ctx = c.getContext('2d')
+const N = 19600, S = 300
+const pts = new Float32Array(N * 2)
+for (let i = 0; i < N; i++) { pts[i*2] = Math.random()*S; pts[i*2+1] = Math.random()*S }
+const img = ctx.createImageData(S, S)
+const data = img.data
+const times = []
+for (let f = 0; f < 90; f++) {
+  const t0 = performance.now()
+  data.fill(0)
+  for (let i = 0; i < N; i++) {
+    const x = pts[i*2] | 0, y = pts[i*2+1] | 0
+    if (x < 0 || y < 0 || x >= S || y >= S) continue
+    const k = (y * S + x) * 4
+    data[k] = 0; data[k+1] = 0; data[k+2] = 0; data[k+3] = 235
+  }
+  ctx.putImageData(img, 0, 0)
+  times.push(performance.now() - t0)
+}
+times.sort((a,b)=>a-b)
+document.title = 'imagedata median=' + times[45].toFixed(2) + 'ms p90=' + times[81].toFixed(2) + 'ms'
+</script></body></html>

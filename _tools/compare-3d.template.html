@@ -1,0 +1,940 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenMonster · 3D 对照</title>
+<style>
+  :root { color-scheme: light; --bg:#f6f6f3; --fg:#1b1b1b; --muted:#707070; --line:#dedcd4; --card:#ffffff; }
+  body.dark { --bg:#15171c; --fg:#e8ebf2; --muted:#8b90a0; --line:#2b2f39; --card:#1c1f27; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.65 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+         display: flex; overflow: hidden; }
+  .hud { flex: 0 0 244px; width: 244px; align-self: flex-start; margin: 16px 0 16px 16px; padding: 13px 15px;
+         border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .hud h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  .hud h1 span { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .species { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 4px; }
+  .species button { font: inherit; font-size: 12px; padding: 6px 0; cursor: pointer; color: inherit; background: transparent;
+                    border: 1px solid var(--line); border-radius: 8px; }
+  .species button[data-on="true"] { background: color-mix(in srgb, var(--fg) 12%, transparent); border-color: color-mix(in srgb, var(--fg) 40%, transparent); }
+  .row { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 12px; color: var(--muted); }
+  .row b { margin-left: auto; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .row button { font: inherit; font-size: 11px; padding: 3px 9px; cursor: pointer; color: inherit; background: transparent;
+                border: 1px solid var(--line); border-radius: 7px; }
+  input[type=range] { flex: 1; accent-color: #3a8bd6; }
+  .meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
+          border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .ink { font-size: 10.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .stream { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 16px 24px 56px; }
+  .msg { margin: 0 0 14px auto; max-width: 560px; padding: 10px 14px; border-radius: 12px; background: var(--card);
+         border: 1px solid var(--line); color: var(--fg); font-size: 13px; }
+  .msg.me { margin-left: auto; margin-right: 26%; background: transparent; border-style: dashed; }
+  .panels { flex: 0 0 324px; align-self: flex-start; margin: 16px 16px 16px 0; display: grid;
+            grid-template-columns: repeat(2, 150px); gap: 14px 12px; justify-content: end; }
+  body.zoom .panels { flex-basis: 468px; transform: scale(1.5); transform-origin: top right; }
+  figure { margin: 0; }
+  figcaption { height: 30px; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-align: center;
+               line-height: 1.35; display: flex; align-items: center; justify-content: center; }
+  .cell { width: 150px; height: 150px; border: 1px dashed var(--line); border-radius: 10px; overflow: hidden; position: relative; }
+  .cell canvas { position: absolute; left: 0; top: 0; width: 150px; height: 150px; }
+  .cell.darkcard { background: #05060a; border-style: solid; border-color: #23262e; }
+  .noc { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+         font-size: 11px; color: var(--muted); text-align: center; padding: 8px; }
+  .hint { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px 16px; font-size: 11px;
+          color: var(--muted); background: var(--bg); border-top: 1px solid var(--line); }
+  .hint code { font-size: 10.5px; }
+</style>
+</head>
+<body>
+
+<div class="hud">
+  <h1>TokenMonster · 3D 对照<span>同一批几何 · 四种渲染</span></h1>
+  <div class="species" id="species"></div>
+  <label class="row">档位<input id="rank" type="range" min="1" max="__FORMS__" step="1" value="__MID__"><b id="rankLabel">__MID__/__FORMS__</b></label>
+  <label class="row">主题<button id="theme" type="button">切到深色</button><button id="zoom" type="button">放大</button></label>
+  <label class="row">动作<button id="freeze" type="button">暂停</button></label>
+  <div class="meta"><span id="stageName">—</span><span id="fps">—</span></div>
+  <div class="ink" id="ink">墨量读数中…</div>
+</div>
+
+<div class="stream">
+  <p class="msg">这段文字是为了还原真实投放条件：生物是压在正文上方的单色墨，不是卡片里的独立画面。</p>
+  <p class="msg me">它每次出现都在同一块消息区里游弋，边游边吃 token。</p>
+  <p class="msg">浅色主题下它是黑墨，深色主题下是白墨 —— 没有颜色，也没有亮度轴。</p>
+  <p class="msg me">所以 3D 的「光」在它身上其实无处安放，剩下的只有透视、遮挡、点径缩放。</p>
+</div>
+
+<div class="panels">
+  <figure>
+    <figcaption>① 出货版：2D 平面旋转</figcaption>
+    <div class="cell"><canvas id="panelA"></canvas></div>
+  </figure>
+  <figure>
+    <figcaption>② 伪 3D：2D + 滚转 + 深度着墨</figcaption>
+    <div class="cell"><canvas id="panelB"></canvas></div>
+  </figure>
+  <figure>
+    <figcaption>③ three.js：单色 + 透视 + 深度遮挡</figcaption>
+    <div class="cell"><canvas id="panelC"></canvas></div>
+  </figure>
+  <figure>
+    <figcaption>④ 同一几何 + 彩色光晕 + 深底</figcaption>
+    <div class="cell darkcard"><canvas id="panelD"></canvas></div>
+  </figure>
+</div>
+
+<div class="hint">四面板共用同一批 <code>project()</code> 输出与同一套运动状态机（出货的 <code>stepMotion</code>）· 面板①的着墨规则照抄 <code>client.js</code> 的 <code>paintInk</code>（静止态）· 面板②③共用同一套深度模型，差别只在渲染器</div>
+
+<script>
+/* Minimal __ModuleLoader__ shim: the demo runs the plugin's own client module. */
+window.__ModuleLoader__ = {
+  load(spec) {
+    const React = {
+      createElement: () => null,
+      useEffect() {},
+      useRef() { return { current: null } },
+      useState(value) { return [typeof value === 'function' ? undefined : value, () => {}] },
+    }
+    const plugin = spec.factory(name => (name === 'react' ? React : null))
+    window.TOKENMONSTER = plugin.__internals
+  },
+}
+</script>
+<script>/*CLIENT*/</script>
+
+<script type="module">
+import * as THREE from 'three'
+
+const api = window.TOKENMONSTER
+const { FORMS, SPECIES } = api
+
+const SIZE = 150
+const ROT_FIT = 0.92
+const DT = 1 / 60
+const HALF = SIZE / 2
+
+/* ── deep links ─────────────────────────────────────────────────────────── */
+const params = new URLSearchParams(location.search)
+/* ?dpr= pins the device pixel ratio, so the ink balance can be checked on a
+   1× display as well as a 2× one without changing the machine. */
+const DPR = params.has('dpr')
+  ? Math.max(1, Math.min(3, Number(params.get('dpr')) || 1))
+  : Math.min(window.devicePixelRatio || 1, 2)
+
+/* The three.js panels frame exactly what the 2D canvas frames: one canvas
+   pixel is one world unit at z = 0, so the frustum half-height equals the
+   canvas half-width. Without that the 3D view is wider than the canvas and
+   the comparison stops being a comparison. */
+const FOV = 38
+const CAM_Z = 3.0
+const WORLD = CAM_Z * Math.tan((FOV * Math.PI / 180) / 2)
+
+/* three draws a point sprite as
+     gl_PointSize = size × pixelRatio × (_height × 0.5 / distance)
+   with _height the CSS size (150) and distance the camera distance. The
+   shipped renderer inks ONE FULL DEVICE PIXEL per point, so the sprite's
+   opaque core has to carry a full device pixel of ink too — otherwise the
+   3D panels lay down a third of the ink and the creature reads as a ghost.
+   The size therefore scales with the device pixel ratio. */
+/* The sprite diameter is calibrated so the 3D panel spends the same ink as
+   the 2D one — otherwise the comparison flatters 3D for free. Measured on
+   the manta at 1.10 px the panels come out at ③/② = 1.00; the HUD prints
+   the live ratio, so the match is shown rather than asserted. */
+const DOT_DIAMETER = params.has('dot')
+  ? Math.max(0.5, Math.min(4, Number(params.get('dot')) || 1))
+  : 1.103
+const POINT_SIZE = DOT_DIAMETER / (DPR * (SIZE / 2) / CAM_Z)
+/* ══ panel A — the shipped renderer, copied line by line from client.js ════
+   paintInk is not exported by __internals, so the rule is copied here: same
+   ROT_FIT rotation, same "strongest point wins the pixel" rule, same
+   ImageData path. The geometry comes from the shipped project(). The pulse is
+   0 and the gain 0.95, which is what the shipped path passes at rest
+   (pulseOf → 0 without a feed, motion.opacity → 0.95). */
+const INK_LAYERS = new Map()
+
+function inkBytes(ink, fallbackAlpha) {
+  const parts = String(ink).replace(/^rgba?\(|\)$/g, '').split(',').map(Number)
+  if (parts.length < 3 || parts.some(Number.isNaN)) return [0, 0, 0, Math.round(255 * fallbackAlpha)]
+  return [parts[0], parts[1], parts[2], Math.round(255 * (parts.length > 3 ? parts[3] : fallbackAlpha))]
+}
+
+function paintShipped(ctx, layers, time, size, bufferOf, pulse, ink, yaw, gain) {
+  const dpr = (ctx.getTransform().a || 1)
+  const edge = Math.round(size * dpr)
+  const key = '' + edge
+  let entry = INK_LAYERS.get(key)
+  if (!entry) {
+    entry = { image: ctx.createImageData(edge, edge), data: null }
+    entry.data = entry.image.data
+    INK_LAYERS.set(key, entry)
+  }
+  const data = entry.data
+  data.fill(0)
+
+  const [r, g, b, a0] = inkBytes(ink, 1)
+  const boost = gain == null ? 1 : Math.max(0.2, Math.min(2, gain))
+  const half = size / 2
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const total = layers.reduce((sum, layer) => sum + layer.weight, 0) || 1
+
+  for (const layer of layers) {
+    const buffer = bufferOf(layer.form)
+    const count = api.project(layer.form, time, size, size, buffer, layer.pulse != null ? layer.pulse : pulse)
+    const alpha = Math.max(0, Math.min(1, (layer.weight / total) * (a0 / 255) * boost))
+    if (alpha <= 0) continue
+    for (let i = 0; i < count; i += 1) {
+      const x = buffer[i * 3]
+      const y = buffer[i * 3 + 1]
+      if (x < -8 || y < -8 || x >= size + 8 || y >= size + 8) continue
+      let sx = x
+      let sy = y
+      if (yaw !== 0) {
+        const ox = (x - half) * ROT_FIT
+        const oy = (y - half) * ROT_FIT
+        sx = half + ox * cos - oy * sin
+        sy = half + ox * sin + oy * cos
+      }
+      if (sx < 0 || sy < 0 || sx >= size || sy >= size) continue
+      const dx = Math.round(sx * dpr)
+      const dy = Math.round(sy * dpr)
+      if (dx < 0 || dy < 0 || dx >= edge || dy >= edge) continue
+      const byte = Math.min(255, Math.round(alpha * buffer[i * 3 + 2] * 255))
+      if (byte <= 0) continue
+      const k = (dy * edge + dx) * 4
+      if (data[k + 3] >= byte) continue
+      data[k] = r
+      data[k + 1] = g
+      data[k + 2] = b
+      data[k + 3] = byte
+    }
+  }
+  ctx.clearRect(0, 0, edge, edge)
+  ctx.putImageData(entry.image, 0, 0)
+}
+
+/* ══ the shared depth model ══════════════════════════════════════════════
+   The source is a 2D point cloud: every point has the same z. Any 3D read
+   has to be invented, so it is invented once, here, and both the 2D "pseudo
+   3D" panel and the two three.js panels consume the same numbers — the
+   difference between them is the renderer, not the geometry.
+
+   Model:
+     1. the body's long axis, read off the point set (principal axis of the
+        covariance matrix) — jelly/squid stand upright, manta/fish lie down;
+     2. a belly: the body has thickness, maximal on its centre line and zero
+        at the outline, so it is a lens, not a sheet;
+     3. a roll around that long axis — the belly swings towards and away
+        from the viewer, which is what a swimming creature actually does.
+
+   Everything is expressed in the projected canvas frame (0…150, centred on
+   75,75), i.e. the frame paintInk works in. */
+const U = new Float32Array(24000)
+const V = new Float32Array(24000)
+const DEG = new Float32Array(3 * 24000)
+const HIST = new Uint32Array(256)
+/* The depth is capped at a fraction of the canvas: a body that overflows its
+   canvas (the fish does) must not be able to push its near side metres
+   towards the camera and blow the framing apart. */
+const DEPTH_LIMIT = 0.3 * HALF
+
+/* A percentile by histogram — O(n), no sort, good enough for an extent. */
+function percentileOf(values, count, pick) {
+  const n = Math.min(count, values.length)
+  if (n <= 0) return [0, 0]
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 0; i < n; i += 1) {
+    const a = pick(values[i])
+    if (a < min) min = a
+    if (a > max) max = a
+  }
+  if (!(max > min)) return [min, max]
+  const BINS = 256
+  HIST.fill(0)
+  for (let i = 0; i < n; i += 1) {
+    const a = pick(values[i])
+    HIST[Math.max(0, Math.min(BINS - 1, ((a - min) / (max - min)) * (BINS - 1)) | 0)] += 1
+  }
+  const lo = n * 0.02
+  const hi = n * 0.98
+  let acc = 0
+  let p2 = min
+  let p98 = max
+  for (let b = 0; b < BINS; b += 1) {
+    const before = acc
+    acc += HIST[b]
+    if (before < lo && acc >= lo) p2 = min + (b / (BINS - 1)) * (max - min)
+    if (before < hi && acc >= hi) { p98 = min + (b / (BINS - 1)) * (max - min); break }
+  }
+  return [p2, p98]
+}
+
+const XS = new Float32Array(24000)
+const YS = new Float32Array(24000)
+
+function bodyFrame(count, buffer) {
+  for (let i = 0; i < count; i += 1) {
+    XS[i] = buffer[i * 3]
+    YS[i] = buffer[i * 3 + 1]
+  }
+  // the body box is the 2–98 percentile box, the same口径 the shipped
+  // framing uses: the fish carries a k≈0 singularity whose outliers land far
+  // outside the canvas, and a max-based box would give it a body three times
+  // its canvas and skew the axis with it
+  const bx = percentileOf(XS, count, v => v)
+  const by = percentileOf(YS, count, v => v)
+  const cx = (bx[0] + bx[1]) / 2
+  const cy = (by[0] + by[1]) / 2
+  // the principal axis, taken over the points inside the box only
+  let sxx = 0
+  let syy = 0
+  let sxy = 0
+  let n = 0
+  for (let i = 0; i < count; i += 1) {
+    const x = XS[i]
+    const y = YS[i]
+    if (x < bx[0] || x > bx[1] || y < by[0] || y > by[1]) continue
+    const dx = x - cx
+    const dy = y - cy
+    sxx += dx * dx
+    syy += dy * dy
+    sxy += dx * dy
+    n += 1
+  }
+  if (n > 1) {
+    sxx /= n
+    syy /= n
+    sxy /= n
+  } else {
+    sxx = syy = 1
+    sxy = 0
+  }
+  // the principal axis: the eigenvector of the larger eigenvalue
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy)
+  const eu = Math.cos(theta)
+  const ev = Math.sin(theta)
+  for (let i = 0; i < count; i += 1) {
+    const dx = XS[i] - cx
+    const dy = YS[i] - cy
+    U[i] = dx * eu + dy * ev
+    V[i] = -dx * ev + dy * eu
+  }
+  const ur = percentileOf(U, count, v => Math.abs(v))
+  const vr = percentileOf(V, count, v => Math.abs(v))
+  return { cx, cy, eu, ev, umax: ur[1], vmax: vr[1] }
+}
+
+/* Roll the body around its long axis by `roll` radians; write the across
+   coordinate, the depth and the two canvas coordinates per point. */
+function depthPass(count, frameInfo, roll, out) {
+  const { cx, cy, eu, ev, vmax, umax } = frameInfo
+  const cr = Math.cos(roll)
+  const sr = Math.sin(roll)
+  // the belly's thickness: between the body's width and its length, so a flat
+  // fish stays flat and a round bell stays round — and never deeper than the
+  // canvas allows
+  const thickness = Math.max(3, Math.min(0.5 * Math.sqrt(Math.max(1, vmax * umax)), DEPTH_LIMIT))
+  for (let i = 0; i < count; i += 1) {
+    const u = U[i]
+    const v = V[i]
+    // the belly: a lens profile, thickest on the centre line
+    const vn = vmax > 0 ? v / vmax : 0
+    const belly = thickness * Math.sqrt(Math.max(0, 1 - vn * vn))
+    // the roll turns (across, depth) into each other
+    const vc = Math.max(-DEPTH_LIMIT, Math.min(DEPTH_LIMIT, v))
+    const vr = v * cr + belly * sr
+    const z = -vc * sr + belly * cr
+    out[i * 3] = cx + u * eu - vr * ev
+    out[i * 3 + 1] = cy + u * ev + vr * eu
+    out[i * 3 + 2] = z
+  }
+  // the depth range of this body, for the shading scale
+  let zmax = 0
+  let zmin = 0
+  for (let i = 0; i < count; i += 1) {
+    const z = out[i * 3 + 2]
+    if (z > zmax) zmax = z
+    if (z < zmin) zmin = z
+  }
+  return { zmin, zmax, thickness, umax }
+}
+
+/* ══ panel B — the same 2D renderer, plus the roll and the depth ink ════
+   No camera, no depth buffer. Two things change against panel A:
+     · the roll squashes the across-axis, so the body foreshortens;
+     · the ink density is decided by the NEAREST point that touches a pixel
+       (not by the strongest one), so the depth becomes visible as a density
+       gradient. That needs one extra buffer per pixel — the whole cost of
+       the "pseudo 3D" upgrade in the 2D renderer. */
+function paintPseudo3D(ctx, layers, time, size, bufferOf, pulse, ink, yaw, gain, roll) {
+  const dpr = (ctx.getTransform().a || 1)
+  const edge = Math.round(size * dpr)
+  const key = 'b' + edge
+  let entry = INK_LAYERS.get(key)
+  if (!entry) {
+    entry = { image: ctx.createImageData(edge, edge), data: null, zb: null, sb: null }
+    entry.data = entry.image.data
+    entry.zb = new Float32Array(edge * edge)
+    entry.sb = new Float32Array(edge * edge)
+    INK_LAYERS.set(key, entry)
+  }
+  const data = entry.data
+  data.fill(0)
+
+  const [r, g, b, a0] = inkBytes(ink, 1)
+  const boost = gain == null ? 1 : Math.max(0.2, Math.min(2, gain))
+  const half = size / 2
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const total = layers.reduce((sum, layer) => sum + layer.weight, 0) || 1
+  const zb = entry.zb
+  const sb = entry.sb
+  zb.fill(-Infinity)
+  sb.fill(0)
+
+  for (const layer of layers) {
+    const buffer = bufferOf(layer.form)
+    const count = api.project(layer.form, time, size, size, buffer, layer.pulse != null ? layer.pulse : pulse)
+    if (count <= 0) continue
+    const alpha = Math.max(0, Math.min(1, (layer.weight / total) * (a0 / 255) * boost))
+    if (alpha <= 0) continue
+    const info = bodyFrame(count, buffer)
+    const depth = depthPass(count, info, roll, DEG)
+    const span = depth.zmax - depth.zmin
+    for (let i = 0; i < count; i += 1) {
+      const x = DEG[i * 3]
+      const y = DEG[i * 3 + 1]
+      if (x < -8 || y < -8 || x >= size + 8 || y >= size + 8) continue
+      let sx = x
+      let sy = y
+      if (yaw !== 0) {
+        const ox = (x - half) * ROT_FIT
+        const oy = (y - half) * ROT_FIT
+        sx = half + ox * cos - oy * sin
+        sy = half + ox * sin + oy * cos
+      }
+      if (sx < 0 || sy < 0 || sx >= size || sy >= size) continue
+      const dx = Math.round(sx * dpr)
+      const dy = Math.round(sy * dpr)
+      if (dx < 0 || dy < 0 || dx >= edge || dy >= edge) continue
+      const k = dy * edge + dx
+      const z = DEG[i * 3 + 2]
+      // the nearest point owns the pixel's depth; the strongest point owns
+      // its density — keeping the two apart stops the shading from washing
+      // the ink out where the near points happen to be faint
+      if (z > zb[k]) zb[k] = z
+      if (buffer[i * 3 + 2] > sb[k]) sb[k] = buffer[i * 3 + 2]
+    }
+    // the ink pass: the nearest point's depth sets the density
+    for (let k = 0; k < zb.length; k += 1) {
+      if (sb[k] <= 0) continue
+      const z = zb[k]
+      const t = span > 0 ? (z - depth.zmin) / span : 1
+      const shade = 0.78 + 0.22 * t
+      const byte = Math.min(255, Math.round(alpha * sb[k] * 255 * shade))
+      if (byte <= 0) continue
+      const p = k * 4
+      if (data[p + 3] >= byte) continue
+      data[p] = r
+      data[p + 1] = g
+      data[p + 2] = b
+      data[p + 3] = byte
+    }
+  }
+  ctx.clearRect(0, 0, edge, edge)
+  ctx.putImageData(entry.image, 0, 0)
+}
+
+/* ══ three.js panels ═════════════════════════════════════════════════════ */
+const MAX_POINTS = 24000
+
+/* The point cloud has no surface, so the depth buffer would cull the points
+   behind the ones already drawn — in arbitrary buffer order that hollows the
+   creature out (it becomes a ghost shell). The fix is the painter's order:
+   sort the points back to front and let the near ones land last. Depth
+   writing is off, so nothing is culled and the near ink covers the far ink. */
+const BUCKETS = 2048
+const zOrder = new Uint32Array(MAX_POINTS)
+const zBuckets = new Uint32Array(BUCKETS + 1)
+const zValues = new Float32Array(MAX_POINTS)
+
+function sortBackToFront(count, zmin, zmax) {
+  const span = Math.max(1e-6, zmax - zmin)
+  zBuckets.fill(0)
+  for (let i = 0; i < count; i += 1) {
+    const b = Math.max(0, Math.min(BUCKETS - 1, ((zValues[i] - zmin) / span * (BUCKETS - 1)) | 0))
+    zBuckets[b] += 1
+  }
+  let sum = 0
+  for (let b = 0; b < BUCKETS; b += 1) {
+    const c = zBuckets[b]
+    zBuckets[b] = sum
+    sum += c
+  }
+  for (let i = 0; i < count; i += 1) {
+    const b = Math.max(0, Math.min(BUCKETS - 1, ((zValues[i] - zmin) / span * (BUCKETS - 1)) | 0))
+    zOrder[zBuckets[b]] = i
+    zBuckets[b] += 1
+  }
+}
+
+function dotTexture(soft) {
+  const size = 64
+  const c = document.createElement('canvas')
+  c.width = size
+  c.height = size
+  const g = c.getContext('2d')
+  const gradient = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+  if (soft) {
+    gradient.addColorStop(0, 'rgba(255,255,255,.95)')
+    gradient.addColorStop(0.3, 'rgba(255,255,255,.4)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  } else {
+    // a hard core: the shipped renderer inks one FULL pixel per point, so the
+    // 3D dot has to carry a full pixel of ink too — a soft sprite of the same
+    // diameter would lay down barely a third of the ink and the creature
+    // would read as a ghost instead of a body
+    gradient.addColorStop(0, 'rgba(255,255,255,1)')
+    gradient.addColorStop(0.88, 'rgba(255,255,255,1)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  }
+  g.fillStyle = gradient
+  g.fillRect(0, 0, size, size)
+  const texture = new THREE.CanvasTexture(c)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+/* ── panel C's material ───────────────────────────────────────────────────
+   The shipped renderer is not "blend a sprite", it is "the strongest point
+   that touches a pixel wins that pixel" — a max, not a sum. An ordinary
+   alpha blend would add the overlaps up and the creature would come out
+   systematically denser than panel A, which would flatter 3D for free. So
+   panel C uses MAX blending on both colour and alpha, and carries the
+   per-point ink strength as an attribute: the point's own darkness reaches
+   the fragment alpha, exactly like paintInk does. */
+const INK_VERTEX = `
+attribute float aStrength;
+uniform float uSize;
+uniform float uPixelRatio;
+uniform float uHalfHeight;
+varying float vStrength;
+void main() {
+  vStrength = aStrength;
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  gl_PointSize = uSize * uPixelRatio * uHalfHeight / max(0.0001, -mvPosition.z);
+}
+`
+const INK_FRAGMENT = `
+uniform sampler2D uMap;
+uniform float uOpacity;
+uniform vec3 uInk;
+varying float vStrength;
+void main() {
+  float cov = texture2D(uMap, gl_PointCoord).a;
+  float a = vStrength * cov * uOpacity;
+  if (a <= 0.0) discard;
+  gl_FragColor = vec4(uInk, a);
+}
+`
+
+function makeInkPanel(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+  renderer.setPixelRatio(DPR)
+  renderer.setClearColor(0x000000, 0)
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100)
+  camera.position.set(0, 0, CAM_Z)
+  camera.lookAt(0, 0, 0)
+  const positions = new Float32Array(MAX_POINTS * 3)
+  const strengths = new Float32Array(MAX_POINTS)
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('aStrength', new THREE.BufferAttribute(strengths, 1))
+  geometry.setDrawRange(0, 0)
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: dotTexture(false) },
+      uSize: { value: POINT_SIZE },
+      uPixelRatio: { value: DPR },
+      uHalfHeight: { value: SIZE / 2 },
+      uOpacity: { value: 0.92 },
+      uInk: { value: new THREE.Color(0, 0, 0) },
+    },
+    vertexShader: INK_VERTEX,
+    fragmentShader: INK_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.MaxEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    blendEquationAlpha: THREE.MaxEquation,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneFactor,
+  })
+  const points = new THREE.Points(geometry, material)
+  scene.add(points)
+  return { renderer, scene, camera, positions, strengths, geometry, material, points, opts: { mono: true } }
+}
+
+function makeThreePanel(canvas, opts) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+  renderer.setPixelRatio(DPR)
+  renderer.setClearColor(0x000000, 0)
+  if (opts.tone) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.3
+  }
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100)
+  camera.position.set(0, 0, CAM_Z)
+  camera.lookAt(0, 0, 0)
+  const positions = new Float32Array(MAX_POINTS * 3)
+  const colors = new Float32Array(MAX_POINTS * 3)
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geometry.setDrawRange(0, 0)
+  const material = new THREE.PointsMaterial({
+    size: opts.size,
+    map: dotTexture(opts.soft),
+    vertexColors: true,
+    transparent: true,
+    opacity: opts.opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  })
+  const points = new THREE.Points(geometry, material)
+  scene.add(points)
+  return { renderer, scene, camera, positions, colors, geometry, material, points, opts }
+}
+
+/* ══ state ═══════════════════════════════════════════════════════════════ */
+let speciesIndex = 0
+let rank = Math.floor((FORMS.length - 1) / 2)
+let dark = false
+let frozen = false
+const area = { x: 0, y: 0, w: 1000, h: 700, measured: true }
+let motion = null
+const buffers = new Map()
+
+if (params.has('species')) {
+  const hit = SPECIES.findIndex(item => item.id === params.get('species'))
+  if (hit >= 0) speciesIndex = hit
+}
+if (params.has('rank')) {
+  const value = Number(params.get('rank'))
+  if (value >= 1 && value <= FORMS.length) rank = value - 1
+}
+if (params.get('dark') === '1') {
+  dark = true
+  document.body.classList.add('dark')
+}
+if (params.get('zoom') === '1') document.body.classList.add('zoom')
+const FIXED_T = params.has('t') ? Number(params.get('t')) : null
+if (params.get('freeze') === '1') frozen = true
+
+const canvasA = document.getElementById('panelA')
+const canvasB = document.getElementById('panelB')
+const canvasC = document.getElementById('panelC')
+const canvasD = document.getElementById('panelD')
+// the 2D panels own their device pixels directly (canvas × dpr), the three.js
+// panels let the renderer's pixelRatio do it — either way both end up on the
+// same 150×dpr buffer, so the two renderers are compared on equal pixels
+for (const canvas of [canvasA, canvasB]) {
+  canvas.width = SIZE * DPR
+  canvas.height = SIZE * DPR
+}
+for (const canvas of [canvasC, canvasD]) {
+  canvas.width = SIZE
+  canvas.height = SIZE
+}
+const ctxA = canvasA.getContext('2d')
+const ctxB = canvasB.getContext('2d')
+ctxA.setTransform(DPR, 0, 0, DPR, 0, 0)
+ctxB.setTransform(DPR, 0, 0, DPR, 0, 0)
+
+/* No WebGL must not take the 2D panels down with it: the renderer is created
+   inside a guard, and the two 3D panels say so instead of going blank. */
+let threeC = null
+let threeD = null
+let threeError = ''
+try {
+  threeC = makeInkPanel(canvasC)
+  threeD = makeThreePanel(canvasD, { size: POINT_SIZE * 0.82, opacity: 1, soft: true, tone: true })
+} catch (error) {
+  threeError = String((error && error.message) || error)
+  for (const canvas of [canvasC, canvasD]) {
+    const note = document.createElement('div')
+    note.className = 'noc'
+    note.textContent = '3D 面板无法渲染：' + threeError
+    canvas.parentElement.appendChild(note)
+  }
+}
+
+function bufferOf(form) {
+  const key = form.body + ':' + (form.points || 0)
+  let buffer = buffers.get(key)
+  if (!buffer) {
+    buffer = new Float32Array(api.bufferLength(form))
+    buffers.set(key, buffer)
+  }
+  return buffer
+}
+
+// The forms carry no display name any more: the runtime never read one,
+// and the panel shows the rank number rather than a name. The page still
+// wants a caption, so the page owns the table.
+const FORM_NAMES = {
+  larva: '初生幼体',
+  nebula: '星云巨兽',
+  abyss: '虚空主宰',
+}
+
+function resolveForm() {
+  const stage = FORMS[rank]
+  const species = SPECIES[speciesIndex]
+  const energy = rank / (FORMS.length - 1)
+  const points = species.body === 'jelly' ? stage.points : api.pointsOf(species.body, energy)
+  return { ...stage, body: species.body, energy, points }
+}
+
+function inkNow() {
+  return dark ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.92)'
+}
+
+/* the palette the plugin's own forms use, for panel D */
+let lut = new Float32Array(64 * 3)
+function buildLut(form) {
+  lut = new Float32Array(64 * 3)
+  const color = new THREE.Color()
+  for (let i = 0; i < 64; i += 1) {
+    color.setStyle(api.paletteColor(form, i / 63))
+    lut[i * 3] = color.r
+    lut[i * 3 + 1] = color.g
+    lut[i * 3 + 2] = color.b
+  }
+}
+
+/* ══ ui ══════════════════════════════════════════════════════════════════ */
+const speciesHost = document.getElementById('species')
+const rankInput = document.getElementById('rank')
+const rankLabel = document.getElementById('rankLabel')
+const stageName = document.getElementById('stageName')
+const fpsOut = document.getElementById('fps')
+const inkOut = document.getElementById('ink')
+const themeButton = document.getElementById('theme')
+const zoomButton = document.getElementById('zoom')
+const freezeButton = document.getElementById('freeze')
+
+SPECIES.forEach((species, index) => {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = species.label.zh
+  button.addEventListener('click', () => {
+    speciesIndex = index
+    touched()
+  })
+  speciesHost.appendChild(button)
+})
+
+rankInput.addEventListener('input', () => {
+  rank = Number(rankInput.value) - 1
+  touched()
+})
+
+themeButton.addEventListener('click', () => {
+  dark = !dark
+  document.body.classList.toggle('dark', dark)
+  themeButton.textContent = dark ? '切到浅色' : '切到深色'
+  applyInk()
+})
+
+/* the 3D ink panel carries the same single colour as the 2D ones: black on
+   light, white on dark */
+function applyInk() {
+  if (!threeC) return
+  threeC.material.uniforms.uInk.value.setRGB(dark ? 1 : 0, dark ? 1 : 0, dark ? 1 : 0)
+}
+
+zoomButton.addEventListener('click', () => {
+  document.body.classList.toggle('zoom')
+  zoomButton.textContent = document.body.classList.contains('zoom') ? '缩小' : '放大'
+})
+
+freezeButton.addEventListener('click', () => {
+  frozen = !frozen
+  freezeButton.textContent = frozen ? '继续' : '暂停'
+})
+
+function touched() {
+  buildLut(resolveForm())
+  const stage = FORMS[rank]
+  rankLabel.textContent = (rank + 1) + '/' + FORMS.length
+  rankInput.value = String(rank + 1)
+  stageName.textContent = FORM_NAMES[stage.id] || stage.id
+  inkAt = 0
+  ;[...speciesHost.children].forEach((button, index) => {
+    button.dataset.on = index === speciesIndex ? 'true' : 'false'
+  })
+}
+
+/* ══ the ink budget readout ═════════════════════════════════════════════
+   The panels are only comparable if they spend the same ink. This reads the
+   alpha straight off the buffers — the 2D panels out of their ImageData, the
+   3D panel out of the framebuffer — and prints the three totals. ② and ③
+   carry the same shape (both rolled), so ②→③ is the fair pair; ① has no
+   roll, so its total differs a little by that alone. */
+function inkOfCanvas2D(ctx, canvas) {
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+  let sum = 0
+  for (let i = 3; i < data.length; i += 4) sum += data[i]
+  return sum
+}
+
+function inkOfPanel3D(panel) {
+  panel.renderer.render(panel.scene, panel.camera)
+  const gl = panel.renderer.getContext()
+  const canvas = panel.renderer.domElement
+  const pixels = new Uint8Array(canvas.width * canvas.height * 4)
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+  let sum = 0
+  for (let i = 3; i < pixels.length; i += 4) sum += pixels[i]
+  return sum
+}
+
+function measureInk() {
+  const a = inkOfCanvas2D(ctxA, canvasA)
+  const b = inkOfCanvas2D(ctxB, canvasB)
+  if (!threeC) {
+    inkOut.textContent = '3D 面板未渲染：' + threeError
+    return
+  }
+  const c = inkOfPanel3D(threeC)
+  const ratio = b > 0 ? c / b : 0
+  inkOut.textContent = '墨量 ①' + (a / 1000).toFixed(0) + 'k ②' + (b / 1000).toFixed(0) + 'k ③' + (c / 1000).toFixed(0) + 'k（③/② ' + ratio.toFixed(2) + '×）'
+}
+
+/* ══ frame ══════════════════════════════════════════════════════════════ */
+const clock = new THREE.Clock()
+let frames = 0
+let fpsAt = performance.now()
+let inkAt = 0
+const stats = { count: 0, zmin: 0, zmax: 0, thickness: 0, vmax: 0, umax: 0, drawC: 0, drawD: 0, dpr: DPR, pointSize: POINT_SIZE }
+window.__demo = {
+  api,
+  stats,
+  panels: () => ({ threeC, threeD }),
+  threeError: () => threeError,
+  state: () => ({ speciesIndex, rank, dark, frozen }),
+}
+
+function frame() {
+  const t = FIXED_T != null ? FIXED_T : clock.getElapsedTime()
+  const seconds = performance.now() / 1000
+  const species = SPECIES[speciesIndex]
+  const form = resolveForm()
+
+  // the shipped motion machine, so every panel sees the same heading
+  if (!motion) {
+    motion = api.createMotion(area)
+    motion.seed = 20261203
+    motion.heading = -0.55
+    motion.yaw = -0.55
+    motion.lastFeedSeen = null
+    motion.explore = false
+  }
+  if (!frozen) api.stepMotion(motion, DT, seconds, 0, null)
+  const bearing = species.bearing === null ? 0 : species.bearing
+  const bodyYaw = motion.yaw + bearing
+  // the roll: the body turns around its own long axis, belly towards the viewer
+  const roll = Math.sin(t * 0.22) * 0.55
+
+  const layers = [{ form, weight: 1, pulse: 0 }]
+  paintShipped(ctxA, layers, t, SIZE, bufferOf, 0, inkNow(), bodyYaw, 0.95)
+  paintPseudo3D(ctxB, layers, t, SIZE, bufferOf, 0, inkNow(), bodyYaw, 0.95, roll)
+
+  // one projection, shared by both three.js panels
+  const buffer = bufferOf(form)
+  const count = api.project(form, t, SIZE, SIZE, buffer, 0)
+  if (count > 0) {
+    const info = bodyFrame(count, buffer)
+    const depth = depthPass(count, info, roll, DEG)
+    const cos = Math.cos(bodyYaw)
+    const sin = Math.sin(bodyYaw)
+    for (let i = 0; i < count; i += 1) zValues[i] = DEG[i * 3 + 2]
+    sortBackToFront(count, depth.zmin, depth.zmax)
+    for (const panel of [threeC, threeD]) {
+      if (!panel) continue
+      const positions = panel.positions
+      const colors = panel.colors
+      const mono = panel.opts.mono
+      for (let k = 0; k < count; k += 1) {
+        const i = zOrder[k]
+        const x = DEG[i * 3]
+        const y = DEG[i * 3 + 1]
+        // the shipped planar rotation, then the world placement
+        const ox = (x - HALF) * ROT_FIT
+        const oy = (y - HALF) * ROT_FIT
+        const rx = HALF + ox * cos - oy * sin
+        const ry = HALF + ox * sin + oy * cos
+        positions[k * 3] = ((rx - HALF) / HALF) * WORLD
+        positions[k * 3 + 1] = (-(ry - HALF) / HALF) * WORLD
+        positions[k * 3 + 2] = (DEG[i * 3 + 2] / HALF) * WORLD
+        // the point's own ink strength: it reaches the fragment alpha in
+        // panel C, and scales the glow in panel D
+        const strength = buffer[i * 3 + 2]
+        if (mono) {
+          panel.strengths[k] = strength
+        } else {
+          const slot = Math.max(0, Math.min(63, Math.round(((positions[k * 3 + 1] / WORLD + 1) / 2) * 63)))
+          colors[k * 3] = lut[slot * 3] * strength
+          colors[k * 3 + 1] = lut[slot * 3 + 1] * strength
+          colors[k * 3 + 2] = lut[slot * 3 + 2] * strength
+        }
+      }
+      panel.geometry.attributes.position.needsUpdate = true
+      if (mono) panel.geometry.attributes.aStrength.needsUpdate = true
+      else panel.geometry.attributes.color.needsUpdate = true
+      panel.geometry.setDrawRange(0, count)
+    }
+    // panel D keeps the plugin's own palette; panel C carries the ink colour
+    stats.count = count
+    stats.zmin = depth.zmin
+    stats.zmax = depth.zmax
+    stats.thickness = depth.thickness
+    stats.vmax = info.vmax
+    stats.umax = info.umax
+    stats.drawC = threeC ? threeC.geometry.drawRange.count : 0
+    stats.drawD = threeD ? threeD.geometry.drawRange.count : 0
+  }
+
+  if (threeC) threeC.renderer.render(threeC.scene, threeC.camera)
+  if (threeD) threeD.renderer.render(threeD.scene, threeD.camera)
+
+  frames += 1
+  const now = performance.now()
+  if (now - fpsAt > 1000) {
+    fpsOut.textContent = Math.round((frames * 1000) / (now - fpsAt)) + ' fps'
+    frames = 0
+    fpsAt = now
+  }
+  if (now - inkAt > 1500) {
+    inkAt = now
+    try { measureInk() } catch (error) { inkOut.textContent = '墨量读数失败：' + error.message }
+  }
+  requestAnimationFrame(frame)
+}
+
+touched()
+applyInk()
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
